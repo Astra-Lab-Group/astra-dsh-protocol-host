@@ -144,6 +144,12 @@ describe('ProtocolHost', () => {
     expect(seen).toHaveLength(1)
     expect(() => host.registerAdapter(adapter)).toThrow('registered twice')
     await vi.waitFor(() => expect(stub.created).toEqual(['s1']), { timeout: 2000 })
+    // The adapter's floating ensureSession must finish flushing before the
+    // afterEach removes the store directory.
+    await vi.waitFor(async () => {
+      const content = await readFile(storeFile(), 'utf8')
+      expect(content).toContain('boot')
+    }, { timeout: 2000 })
   })
 
   it('refreshes the activity time on prompt and persists it', async () => {

@@ -70,6 +70,17 @@ export class MappingStore {
   }
 
   async #flush(): Promise<void> {
+    try {
+      await this.#writeAtomic()
+    } catch (error) {
+      // The backing directory may have been removed underneath a pending
+      // flush; recreate it once and retry before giving up.
+      if (!isNotFoundError(error)) throw error
+      await this.#writeAtomic()
+    }
+  }
+
+  async #writeAtomic(): Promise<void> {
     await mkdir(dirname(this.#file), { recursive: true })
     const tmp = `${this.#file}.tmp-${process.pid}-${Date.now()}`
     await writeFile(tmp, JSON.stringify([...this.#records.values()], null, 2), 'utf8')
