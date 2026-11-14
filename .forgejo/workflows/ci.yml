@@ -1,0 +1,37 @@
+name: build and unit gates
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [development, main]
+  pull_request:
+
+jobs:
+  gates:
+    runs-on: reproducible-guixsd
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        run: |
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git -c http.extraHeader="Authorization: token ${GITHUB_TOKEN}" fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - name: Start the Guix daemon
+        run: |
+          SUBS="https://mirrors.sjtug.sjtu.edu.cn/guix https://mirror.sjtu.edu.cn/guix/ https://substitutes.nonguix.org https://hydra-guix-129.guix.gnu.org https://bordeaux.guix.gnu.org https://ci.guix.gnu.org https://mirrors.sjtug.sjtu.edu.cn/guix-bordeaux"
+          /run/current-system/profile/bin/guix-daemon --build-users-group=guixbuild --substitute-urls="$SUBS" >/tmp/guix-daemon.log 2>&1 < /dev/null &
+          i=0
+          while [ $i -lt 30 ]; do
+            [ -S /var/guix/daemon-socket/socket ] && kill -0 $! 2>/dev/null && break
+            sleep 1
+            i=$((i+1))
+          done
+          [ -S /var/guix/daemon-socket/socket ]
+      - name: Build and test
+        run: |
+          PIN=$(sed -n 's/.*(commit "\([0-9a-f]\{8\}\).*/\1/p' .guix/channels.scm | cut -c1-7)
+          /run/current-system/profile/bin/guix --version | grep -q -- "$PIN" || { echo "guix pin mismatch: $PIN"; /run/current-system/profile/bin/guix --version; exit 1; }
+          /run/current-system/profile/bin/guix shell -m .guix/manifest.scm -- \
+            bash -c 'corepack enable pnpm && pnpm install --frozen-lockfile && pnpm build && pnpm test'
