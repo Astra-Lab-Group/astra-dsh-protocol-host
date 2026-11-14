@@ -28,6 +28,7 @@ export interface HarnessContext {
     close(sessionId: string): Promise<void>
     prompt?(sessionId: string, message: string): Promise<void>
     cancel?(sessionId: string): Promise<void>
+    delete?(sessionId: string): Promise<void>
   }
   readonly remote: {
     session(id: string): { selectModel?(model: { provider: string; model: string; reasoningEffort: string }): Promise<void> } | undefined
@@ -76,6 +77,10 @@ class HarnessSessionBackend implements SessionBackend {
 
   async cancel(sessionId: string): Promise<void> {
     await this.#sessions.cancel?.(sessionId)
+  }
+
+  async delete(sessionId: string): Promise<void> {
+    await this.#sessions.delete?.(sessionId)
   }
 
   async selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void> {

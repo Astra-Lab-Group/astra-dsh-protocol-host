@@ -102,6 +102,19 @@ export class ProtocolHost implements ProtocolHostContract {
     await this.#store.delete(key.protocol, key.externalId)
   }
 
+  /**
+   * Delete the session's persistence artifacts and drop the mapping. An
+   * active turn is settled by the caller first (close, or let the turn end);
+   * an unknown key resolves without effect.
+   */
+  async deleteSession(key: ExternalSessionKey): Promise<void> {
+    assertKey(key)
+    const record = this.#store.get(key.protocol, key.externalId)
+    if (record === undefined) return
+    await this.#backend.delete(record.sessionId)
+    await this.#store.delete(key.protocol, key.externalId)
+  }
+
   async prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult> {
     assertKey(key)
     if (typeof request.message !== 'string' || request.message.length === 0) {

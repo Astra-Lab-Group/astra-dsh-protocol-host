@@ -40,6 +40,8 @@ export interface SessionBackend {
   /** Send one user prompt and resolve when the turn reaches a terminal state. */
   prompt(sessionId: string, message: string): Promise<TurnResult>
   cancel(sessionId: string): Promise<void>
+  /** Remove one stored session's persistence artifacts. Idempotent on unknown ids. */
+  delete(sessionId: string): Promise<void>
   /** All three fields are required — omitting reasoningEffort silently falls back. */
   selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void>
 }
@@ -85,6 +87,11 @@ export interface ProtocolHostContract {
   listSessions(options: { protocol: string; all?: boolean }): Promise<Array<MappingRecord & { title?: string; updatedAt?: number }>>
   /** Close the session and drop the mapping. Unknown keys are a no-op. */
   closeSession(key: ExternalSessionKey): Promise<void>
+  /**
+   * Delete the session's persistence artifacts and drop the mapping. Unknown
+   * keys are a no-op. The sweeper and plugin storage retention build on this.
+   */
+  deleteSession(key: ExternalSessionKey): Promise<void>
   /** Send a prompt through the mapped session. Unknown keys throw. */
   prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult>
   /** Cancel the in-flight turn. Unknown keys are a no-op. */

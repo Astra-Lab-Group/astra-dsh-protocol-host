@@ -12,6 +12,7 @@ function backendStub() {
   const models: Array<{ sessionId: string } & Record<string, string>> = []
   const closed: string[] = []
   const cancelled: string[] = []
+  const deleted: string[] = []
   let next = 0
   const backend: SessionBackend = {
     createSession: async options => {
@@ -27,9 +28,10 @@ function backendStub() {
       return { state: 'completed', replyText: `reply to ${message}` }
     },
     cancel: async sessionId => void cancelled.push(sessionId),
+    delete: async sessionId => void deleted.push(sessionId),
     selectModel: async (sessionId, model) => void models.push({ sessionId, ...model }),
   }
-  return { backend, created, createOptions, prompts, models, closed, cancelled }
+  return { backend, created, createOptions, prompts, models, closed, cancelled, deleted }
 }
 
 let dir: string
@@ -109,6 +111,22 @@ describe('ProtocolHost', () => {
     expect(calls).toBe(2)
     expect(stub.createOptions[0]).toEqual({ preset: 'worker', cwd: '/tmp' })
     expect(stub.createOptions[1]).toEqual({ preset: 'worker', cwd: '/tmp' })
+  })
+
+  it('deleteSession removes persistence artifacts and the mapping, idempotent', async () => {
+    const stub = backendStub()
+    const file = storeFile()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file }))
+    await host.ensureSession({ protocol: 'a2a', externalId: 'c1' })
+    await host.deleteSession({ protocol: 'a2a', externalId: 'c1' })
+    expect(stub.deleted).toEqual(['s1'])
+    expect(await MappingStore.load({ file }).then(m => m.get('a2a', 'c1'))).toBeUndefined()
+    // Unknown keys resolve without effect.
+    await host.deleteSession({ protocol: 'a2a', externalId: 'gone' })
+    expect(stub.deleted).toEqual(['s1'])
+    // A later message on the same external id starts a fresh session.
+    await host.ensureSession({ protocol: 'a2a', externalId: 'c1' })
+    expect(stub.created).toEqual(['s1', 's2'])
   })
 
   it('works without a session factory', async () => {
