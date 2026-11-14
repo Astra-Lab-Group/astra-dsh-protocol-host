@@ -1,0 +1,143 @@
+/**
+ * The Protocol Host service: one mapping, six operations, no opinions about
+ * wire protocols (see `docs/design/protocol-host.md` in the astra-harness
+ * repository for the boundary and the non-goals).
+ */
+
+import type {
+  ExternalSessionKey,
+  MappingRecord,
+  ModelSelection,
+  PromptRequest,
+  ProtocolAdapter,
+  ProtocolHostContract,
+  SessionBackend,
+} from './types.ts'
+import { MappingStore, type MappingStoreOptions } from './mapping-store.ts'
+
+export interface ProtocolHostOptions extends MappingStoreOptions {
+  /** The harness session layer, already bound by the plugin's own inject. */
+  readonly backend: SessionBackend
+}
+
+/** Thrown when an operation names a mapping that does not exist. */
+export class UnknownSessionError extends Error {
+  constructor(protocol: string, externalId: string) {
+    super(`protocol host: no session mapped for ${protocol}:${externalId}`)
+    this.name = 'UnknownSessionError'
+  }
+}
+
+export class ProtocolHost implements ProtocolHostContract {
+  readonly #backend: SessionBackend
+  readonly #store: MappingStore
+  readonly #adapters = new Map<string, ProtocolAdapter>()
+
+  constructor(backend: SessionBackend, store: MappingStore) {
+    this.#backend = backend
+    this.#store = store
+  }
+
+  /** Async factory; the sync cordis path uses the public constructor with `MappingStore.loadSync`. */
+  static async create(options: ProtocolHostOptions): Promise<ProtocolHost> {
+    const store = await MappingStore.load(options)
+    return new ProtocolHost(options.backend, store)
+  }
+
+  /**
+   * Register one adapter. The adapter's `apply` runs immediately with the
+   * contract view; adapters registered twice under one id are a programmer
+   * error and throw.
+   */
+  registerAdapter(adapter: ProtocolAdapter): void {
+    if (this.#adapters.has(adapter.id)) throw new Error(`protocol host: adapter ${adapter.id} registered twice`)
+    this.#adapters.set(adapter.id, adapter)
+    adapter.apply(this)
+  }
+
+  async ensureSession(key: ExternalSessionKey): Promise<string> {
+    assertKey(key)
+    const existing = this.#store.get(key.protocol, key.externalId)
+    if (existing !== undefined) return existing.sessionId
+    const sessionId = await this.#backend.createSession()
+    const record: MappingRecord = {
+      protocol: key.protocol,
+      externalId: key.externalId,
+      sessionId,
+      createdAt: new Date().toISOString(),
+    }
+    await this.#store.put(record)
+    return sessionId
+  }
+
+  async listSessions(options: { protocol: string; all?: boolean }) {
+    assertProtocol(options.protocol)
+    const records = this.#store.list(options.all ? undefined : options.protocol)
+    const sessions = await this.#backend.listSessions()
+    const byId = new Map(sessions.map(session => [session.sessionId, session]))
+    return records
+      .flatMap(record => {
+        const session = byId.get(record.sessionId)
+        return session === undefined
+          ? [{ ...record }]
+          : [{ ...record, title: session.title, updatedAt: session.updatedAt }]
+      })
+  }
+
+  async closeSession(key: ExternalSessionKey): Promise<void> {
+    assertKey(key)
+    const record = this.#store.get(key.protocol, key.externalId)
+    if (record === undefined) return
+    await this.#backend.closeSession(record.sessionId)
+    await this.#store.delete(key.protocol, key.externalId)
+  }
+
+  async prompt(key: ExternalSessionKey, request: PromptRequest): Promise<void> {
+    assertKey(key)
+    if (typeof request.message !== 'string' || request.message.length === 0) {
+      throw new Error('protocol host: prompt message is required')
+    }
+    const record = this.#requireRecord(key)
+    await this.#backend.prompt(record.sessionId, request.message)
+  }
+
+  async cancel(key: ExternalSessionKey): Promise<void> {
+    assertKey(key)
+    const record = this.#store.get(key.protocol, key.externalId)
+    if (record === undefined) return
+    await this.#backend.cancel(record.sessionId)
+  }
+
+  async selectModel(key: ExternalSessionKey, model: ModelSelection): Promise<void> {
+    assertKey(key)
+    for (const field of [model.provider, model.model, model.reasoningEffort]) {
+      if (typeof field !== 'string' || field.length === 0) {
+        throw new Error('protocol host: selectModel requires provider, model and reasoningEffort')
+      }
+    }
+    const record = this.#requireRecord(key)
+    await this.#backend.selectModel(record.sessionId, { ...model })
+  }
+
+  #requireRecord(key: ExternalSessionKey): MappingRecord {
+    const record = this.#store.get(key.protocol, key.externalId)
+    if (record === undefined) throw new UnknownSessionError(key.protocol, key.externalId)
+    return record
+  }
+}
+
+function assertKey(key: ExternalSessionKey): void {
+  assertProtocol(key?.protocol)
+  if (typeof key.externalId !== 'string' || key.externalId.length === 0) {
+    throw new Error('protocol host: externalId is required')
+  }
+}
+
+function assertProtocol(protocol: string): void {
+  if (typeof protocol !== 'string' || protocol.length === 0) {
+    throw new Error('protocol host: protocol is required')
+  }
+}
+
+export { MappingStore }
+export type { MappingStoreOptions }

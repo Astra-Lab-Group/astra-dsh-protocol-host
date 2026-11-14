@@ -1,0 +1,23 @@
+{
+  "name": "astra-dsh-protocol-host",
+  "version": "0.1.0",
+  "description": "Astra Harness Protocol Host: one durable session mapping and control plane behind thin protocol adapters (ACP, A2A/ANP).",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.11",
+    "@types/node": "^24.0.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

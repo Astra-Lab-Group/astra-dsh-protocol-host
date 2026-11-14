@@ -1,0 +1,78 @@
+/**
+ * Contracts for the Protocol Host and its thin adapters.
+ *
+ * The host owns exactly one thing: the durable mapping from
+ * `(protocol, externalId)` to an internal session id, plus the control-plane
+ * operations every external protocol needs. It knows nothing about wire
+ * formats, discovery, or agent registries — those live in the adapters and in
+ * the constellation service respectively (see docs/design/protocol-host.md).
+ */
+
+/** Identifies one external conversation on one protocol. */
+export interface ExternalSessionKey {
+  /** Adapter id, e.g. `acp`, `a2a`. Stable across restarts. */
+  readonly protocol: string
+  /** The protocol's own conversation/task identifier. */
+  readonly externalId: string
+}
+
+/** The runtime operations the host drives on the harness session layer. */
+export interface SessionBackend {
+  createSession(): Promise<string>
+  listSessions(): Promise<Array<{ sessionId: string; title?: string; updatedAt?: number }>>
+  closeSession(sessionId: string): Promise<void>
+  /** Send one user prompt; the harness streams results through its own events. */
+  prompt(sessionId: string, message: string): Promise<void>
+  cancel(sessionId: string): Promise<void>
+  /** All three fields are required — omitting reasoningEffort silently falls back. */
+  selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void>
+}
+
+/** Model selection payload; every field is mandatory (see the design doc). */
+export interface ModelSelection {
+  readonly provider: string
+  readonly model: string
+  readonly reasoningEffort: string
+}
+
+/** A prompt issued from an external protocol. */
+export interface PromptRequest {
+  readonly message: string
+}
+
+/** One durable mapping record. */
+export interface MappingRecord {
+  readonly protocol: string
+  readonly externalId: string
+  readonly sessionId: string
+  /** ISO-8601 creation time. */
+  readonly createdAt: string
+}
+
+/** What an adapter sees. Adapters never touch the session layer directly. */
+export interface ProtocolHostContract {
+  /** Return the mapped session id, creating and recording one when absent. */
+  ensureSession(key: ExternalSessionKey): Promise<string>
+  /** List sessions; `all` opts into other protocols' sessions for aggregation UIs. */
+  listSessions(options: { protocol: string; all?: boolean }): Promise<Array<MappingRecord & { title?: string; updatedAt?: number }>>
+  /** Close the session and drop the mapping. Unknown keys are a no-op. */
+  closeSession(key: ExternalSessionKey): Promise<void>
+  /** Send a prompt through the mapped session. Unknown keys throw. */
+  prompt(key: ExternalSessionKey, request: PromptRequest): Promise<void>
+  /** Cancel the in-flight turn. Unknown keys are a no-op. */
+  cancel(key: ExternalSessionKey): Promise<void>
+  /** Select the model; all three fields are required. */
+  selectModel(key: ExternalSessionKey, model: ModelSelection): Promise<void>
+}
+
+/**
+ * A thin adapter: translates one wire protocol into host calls. It must not
+ * import harness internals, keep its own session mapping, or cache agent
+ * directories (see `protocol-host.md` §hard rules).
+ */
+export interface ProtocolAdapter {
+  /** Stable adapter id; doubles as the `protocol` field of mapping keys. */
+  readonly id: string
+  /** Called exactly once by the host at registration. */
+  apply(host: ProtocolHostContract): void
+}

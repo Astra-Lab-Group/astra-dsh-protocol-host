@@ -1,0 +1,155 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MappingStore, ProtocolHost, UnknownSessionError } from '../src/host.ts'
+import type { ProtocolAdapter, SessionBackend } from '../src/types.ts'
+
+function backendStub() {
+  const created: string[] = []
+  const prompts: Array<{ sessionId: string; message: string }> = []
+  const models: Array<{ sessionId: string } & Record<string, string>> = []
+  const closed: string[] = []
+  const cancelled: string[] = []
+  let next = 0
+  const backend: SessionBackend = {
+    createSession: async () => {
+      const id = `s${++next}`
+      created.push(id)
+      return id
+    },
+    listSessions: async () => created.map(sessionId => ({ sessionId, title: `title ${sessionId}` })),
+    closeSession: async sessionId => void closed.push(sessionId),
+    prompt: async (sessionId, message) => void prompts.push({ sessionId, message }),
+    cancel: async sessionId => void cancelled.push(sessionId),
+    selectModel: async (sessionId, model) => void models.push({ sessionId, ...model }),
+  }
+  return { backend, created, prompts, models, closed, cancelled }
+}
+
+let dir: string
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'protohost-'))
+})
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+function storeFile(name = 'mapping.json') {
+  return join(dir, name)
+}
+
+describe('MappingStore', () => {
+  it('persists records across reloads', async () => {
+    const file = storeFile()
+    const first = await MappingStore.load({ file })
+    await first.put({ protocol: 'acp', externalId: 'conv-1', sessionId: 's1', createdAt: '2026-11-14T00:00:00Z' })
+    const second = await MappingStore.load({ file })
+    expect(second.get('acp', 'conv-1')?.sessionId).toBe('s1')
+    expect(await readFile(file, 'utf8')).toContain('conv-1')
+  })
+
+  it('starts empty when the file is missing', async () => {
+    const store = await MappingStore.load({ file: storeFile('absent.json') })
+    expect(store.list()).toEqual([])
+  })
+
+  it('lists per protocol and deletes', async () => {
+    const store = await MappingStore.load({ file: storeFile() })
+    await store.put({ protocol: 'acp', externalId: 'a', sessionId: 's1', createdAt: 'x' })
+    await store.put({ protocol: 'a2a', externalId: 'b', sessionId: 's2', createdAt: 'x' })
+    expect(store.list('acp').map(r => r.externalId)).toEqual(['a'])
+    expect(await store.delete('a2a', 'b')).toBe(true)
+    expect(await store.delete('a2a', 'b')).toBe(false)
+  })
+})
+
+describe('ProtocolHost', () => {
+  it('creates one mapped session per external key and reuses it', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    const first = await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    const second = await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    expect(first).toBe('s1')
+    expect(second).toBe('s1')
+    expect(stub.created).toEqual(['s1'])
+  })
+
+  it('routes prompt, selectModel and cancel through the mapping', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    await host.ensureSession({ protocol: 'a2a', externalId: 'task-9' })
+    await host.prompt({ protocol: 'a2a', externalId: 'task-9' }, { message: 'hello' })
+    await host.selectModel({ protocol: 'a2a', externalId: 'task-9' }, { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' })
+    await host.cancel({ protocol: 'a2a', externalId: 'task-9' })
+    expect(stub.prompts).toEqual([{ sessionId: 's1', message: 'hello' }])
+    expect(stub.models).toEqual([{ sessionId: 's1', provider: 'deepseek', model: 'v4', reasoningEffort: 'high' }])
+    expect(stub.cancelled).toEqual(['s1'])
+  })
+
+  it('rejects prompt and selectModel on unknown mappings, but cancel is a no-op', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    await expect(host.prompt({ protocol: 'acp', externalId: 'x' }, { message: 'hi' })).rejects.toBeInstanceOf(UnknownSessionError)
+    await expect(host.selectModel({ protocol: 'acp', externalId: 'x' }, { provider: 'p', model: 'm', reasoningEffort: 'r' })).rejects.toBeInstanceOf(UnknownSessionError)
+    await expect(host.cancel({ protocol: 'acp', externalId: 'x' })).resolves.toBeUndefined()
+    expect(stub.prompts).toEqual([])
+  })
+
+  it('enforces the three-field model selection', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    await host.ensureSession({ protocol: 'acp', externalId: 'c' })
+    const partial = { provider: 'deepseek', model: 'v4' } as any
+    await expect(host.selectModel({ protocol: 'acp', externalId: 'c' }, partial)).rejects.toThrow('reasoningEffort')
+    expect(stub.models).toEqual([])
+  })
+
+  it('closes the session and drops the mapping; close of unknown key is a no-op', async () => {
+    const stub = backendStub()
+    const file = storeFile()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file }))
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    await host.closeSession({ protocol: 'acp', externalId: 'c1' })
+    expect(stub.closed).toEqual(['s1'])
+    const reloaded = await MappingStore.load({ file })
+    expect(reloaded.get('acp', 'c1')).toBeUndefined()
+    await expect(host.closeSession({ protocol: 'acp', externalId: 'gone' })).resolves.toBeUndefined()
+  })
+
+  it('lists sessions per protocol, or all with the explicit opt-in', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    await host.ensureSession({ protocol: 'acp', externalId: 'a' })
+    await host.ensureSession({ protocol: 'a2a', externalId: 'b' })
+    expect((await host.listSessions({ protocol: 'acp' })).map(r => r.externalId)).toEqual(['a'])
+    expect((await host.listSessions({ protocol: 'acp', all: true })).map(r => r.externalId)).toEqual(['a', 'b'])
+    expect((await host.listSessions({ protocol: 'acp' }))[0].title).toBe('title s1')
+  })
+
+  it('registers adapters once and hands them the contract', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    const seen: unknown[] = []
+    const adapter: ProtocolAdapter = {
+      id: 'acp',
+      apply: contract => {
+        seen.push(contract)
+        void contract.ensureSession({ protocol: 'acp', externalId: 'boot' })
+      },
+    }
+    host.registerAdapter(adapter)
+    expect(seen).toHaveLength(1)
+    expect(() => host.registerAdapter(adapter)).toThrow('registered twice')
+    await vi.waitFor(() => expect(stub.created).toEqual(['s1']), { timeout: 2000 })
+  })
+
+  it('validates keys', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    await expect(host.ensureSession({ protocol: '', externalId: 'x' })).rejects.toThrow('protocol is required')
+    await expect(host.ensureSession({ protocol: 'acp', externalId: '' })).rejects.toThrow('externalId is required')
+  })
+})
