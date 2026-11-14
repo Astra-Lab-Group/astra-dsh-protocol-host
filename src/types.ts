@@ -47,6 +47,8 @@ export interface MappingRecord {
   readonly sessionId: string
   /** ISO-8601 creation time. */
   readonly createdAt: string
+  /** ISO-8601 last activity time; refreshed by prompt, cancel and selectModel. */
+  readonly lastActiveAt: string
 }
 
 /** What an adapter sees. Adapters never touch the session layer directly. */

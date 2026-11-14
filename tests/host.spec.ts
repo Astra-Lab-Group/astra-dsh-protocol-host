@@ -45,7 +45,7 @@ describe('MappingStore', () => {
   it('persists records across reloads', async () => {
     const file = storeFile()
     const first = await MappingStore.load({ file })
-    await first.put({ protocol: 'acp', externalId: 'conv-1', sessionId: 's1', createdAt: '2026-11-14T00:00:00Z' })
+    await first.put({ protocol: 'acp', externalId: 'conv-1', sessionId: 's1', createdAt: '2026-11-14T00:00:00Z', lastActiveAt: '2026-11-14T00:00:00Z' })
     const second = await MappingStore.load({ file })
     expect(second.get('acp', 'conv-1')?.sessionId).toBe('s1')
     expect(await readFile(file, 'utf8')).toContain('conv-1')
@@ -144,6 +144,21 @@ describe('ProtocolHost', () => {
     expect(seen).toHaveLength(1)
     expect(() => host.registerAdapter(adapter)).toThrow('registered twice')
     await vi.waitFor(() => expect(stub.created).toEqual(['s1']), { timeout: 2000 })
+  })
+
+  it('refreshes the activity time on prompt and persists it', async () => {
+    const stub = backendStub()
+    const file = storeFile()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file }))
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    const before = (await MappingStore.load({ file })).get('acp', 'c1')!.lastActiveAt
+    await new Promise(r => setTimeout(r, 5))
+    await host.prompt({ protocol: 'acp', externalId: 'c1' }, { message: 'hi' })
+    const after = (await MappingStore.load({ file })).get('acp', 'c1')!.lastActiveAt
+    expect(after >= before).toBe(true)
+    expect(after).not.toBe(before)
+    const listed = await host.listSessions({ protocol: 'acp' })
+    expect(listed[0].lastActiveAt).toBe(after)
   })
 
   it('validates keys', async () => {

@@ -60,11 +60,13 @@ export class ProtocolHost implements ProtocolHostContract {
     const existing = this.#store.get(key.protocol, key.externalId)
     if (existing !== undefined) return existing.sessionId
     const sessionId = await this.#backend.createSession()
+    const now = new Date().toISOString()
     const record: MappingRecord = {
       protocol: key.protocol,
       externalId: key.externalId,
       sessionId,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      lastActiveAt: now,
     }
     await this.#store.put(record)
     return sessionId
@@ -99,6 +101,7 @@ export class ProtocolHost implements ProtocolHostContract {
     }
     const record = this.#requireRecord(key)
     await this.#backend.prompt(record.sessionId, request.message)
+    await this.#touch(record)
   }
 
   async cancel(key: ExternalSessionKey): Promise<void> {
@@ -106,6 +109,7 @@ export class ProtocolHost implements ProtocolHostContract {
     const record = this.#store.get(key.protocol, key.externalId)
     if (record === undefined) return
     await this.#backend.cancel(record.sessionId)
+    await this.#touch(record)
   }
 
   async selectModel(key: ExternalSessionKey, model: ModelSelection): Promise<void> {
@@ -117,6 +121,12 @@ export class ProtocolHost implements ProtocolHostContract {
     }
     const record = this.#requireRecord(key)
     await this.#backend.selectModel(record.sessionId, { ...model })
+    await this.#touch(record)
+  }
+
+  /** Refresh the activity time; a future session sweeper filters on it. */
+  async #touch(record: MappingRecord): Promise<void> {
+    await this.#store.put({ ...record, lastActiveAt: new Date().toISOString() })
   }
 
   #requireRecord(key: ExternalSessionKey): MappingRecord {
