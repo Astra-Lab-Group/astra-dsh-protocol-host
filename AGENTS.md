@@ -20,6 +20,9 @@ Astra Harness Protocol Host：一份持久的 `(protocol, externalId) → sessio
   `development`，`main` 只走 PR。
 - 提交：conventional commits，GPG 签名（仓库级已钉 name/email/signingkey）。
 - 验证：`pnpm test` 与 `pnpm build` 必须过再提交。
+- 变更阶梯：L0 修 bug 直接修；L1 行为变更测试先行；L2 契约变化走
+  文档 → 测试 → 代码，同批合入。判定线与纪律见 astra-harness 的
+  `GOVERNANCE.md`。
 
 ## 文档
 
