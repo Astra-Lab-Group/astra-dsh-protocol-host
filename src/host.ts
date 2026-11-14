@@ -5,6 +5,7 @@
  */
 
 import type {
+  AdapterRegistration,
   ExternalSessionKey,
   MappingRecord,
   ModelSelection,
@@ -12,6 +13,8 @@ import type {
   ProtocolAdapter,
   ProtocolHostContract,
   SessionBackend,
+  SessionCreateOptions,
+  TurnResult,
 } from './types.ts'
 import { MappingStore, type MappingStoreOptions } from './mapping-store.ts'
 
@@ -32,6 +35,7 @@ export class ProtocolHost implements ProtocolHostContract {
   readonly #backend: SessionBackend
   readonly #store: MappingStore
   readonly #adapters = new Map<string, ProtocolAdapter>()
+  readonly #factories = new Map<string, () => SessionCreateOptions | Promise<SessionCreateOptions>>()
 
   constructor(backend: SessionBackend, store: MappingStore) {
     this.#backend = backend
@@ -47,11 +51,13 @@ export class ProtocolHost implements ProtocolHostContract {
   /**
    * Register one adapter. The adapter's `apply` runs immediately with the
    * contract view; adapters registered twice under one id are a programmer
-   * error and throw.
+   * error and throw. An optional session factory supplies the harness-specific
+   * creation payload for brand-new sessions — the Host never interprets it.
    */
-  registerAdapter(adapter: ProtocolAdapter): void {
+  registerAdapter(adapter: ProtocolAdapter, registration?: AdapterRegistration): void {
     if (this.#adapters.has(adapter.id)) throw new Error(`protocol host: adapter ${adapter.id} registered twice`)
     this.#adapters.set(adapter.id, adapter)
+    if (registration?.sessionFactory) this.#factories.set(adapter.id, registration.sessionFactory)
     adapter.apply(this)
   }
 
@@ -59,7 +65,9 @@ export class ProtocolHost implements ProtocolHostContract {
     assertKey(key)
     const existing = this.#store.get(key.protocol, key.externalId)
     if (existing !== undefined) return existing.sessionId
-    const sessionId = await this.#backend.createSession()
+    const factory = this.#factories.get(key.protocol)
+    const createOptions = factory ? await factory() : undefined
+    const sessionId = await this.#backend.createSession(createOptions)
     const now = new Date().toISOString()
     const record: MappingRecord = {
       protocol: key.protocol,
@@ -94,14 +102,15 @@ export class ProtocolHost implements ProtocolHostContract {
     await this.#store.delete(key.protocol, key.externalId)
   }
 
-  async prompt(key: ExternalSessionKey, request: PromptRequest): Promise<void> {
+  async prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult> {
     assertKey(key)
     if (typeof request.message !== 'string' || request.message.length === 0) {
       throw new Error('protocol host: prompt message is required')
     }
     const record = this.#requireRecord(key)
-    await this.#backend.prompt(record.sessionId, request.message)
+    const result = await this.#backend.prompt(record.sessionId, request.message)
     await this.#touch(record)
+    return result
   }
 
   async cancel(key: ExternalSessionKey): Promise<void> {
@@ -150,4 +159,5 @@ function assertProtocol(protocol: string): void {
 }
 
 export { MappingStore }
+export type { AdapterRegistration, SessionCreateOptions, TurnResult }
 export type { MappingStoreOptions }

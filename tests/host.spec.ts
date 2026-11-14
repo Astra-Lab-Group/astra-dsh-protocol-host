@@ -7,24 +7,29 @@ import type { ProtocolAdapter, SessionBackend } from '../src/types.ts'
 
 function backendStub() {
   const created: string[] = []
+  const createOptions: Array<Record<string, unknown> | undefined> = []
   const prompts: Array<{ sessionId: string; message: string }> = []
   const models: Array<{ sessionId: string } & Record<string, string>> = []
   const closed: string[] = []
   const cancelled: string[] = []
   let next = 0
   const backend: SessionBackend = {
-    createSession: async () => {
+    createSession: async options => {
       const id = `s${++next}`
       created.push(id)
+      createOptions.push(options)
       return id
     },
     listSessions: async () => created.map(sessionId => ({ sessionId, title: `title ${sessionId}` })),
     closeSession: async sessionId => void closed.push(sessionId),
-    prompt: async (sessionId, message) => void prompts.push({ sessionId, message }),
+    prompt: async (sessionId, message) => {
+      prompts.push({ sessionId, message })
+      return { state: 'completed', replyText: `reply to ${message}` }
+    },
     cancel: async sessionId => void cancelled.push(sessionId),
     selectModel: async (sessionId, model) => void models.push({ sessionId, ...model }),
   }
-  return { backend, created, prompts, models, closed, cancelled }
+  return { backend, created, createOptions, prompts, models, closed, cancelled }
 }
 
 let dir: string
@@ -81,12 +86,38 @@ describe('ProtocolHost', () => {
     const stub = backendStub()
     const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
     await host.ensureSession({ protocol: 'a2a', externalId: 'task-9' })
-    await host.prompt({ protocol: 'a2a', externalId: 'task-9' }, { message: 'hello' })
+    const result = await host.prompt({ protocol: 'a2a', externalId: 'task-9' }, { message: 'hello' })
     await host.selectModel({ protocol: 'a2a', externalId: 'task-9' }, { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' })
     await host.cancel({ protocol: 'a2a', externalId: 'task-9' })
     expect(stub.prompts).toEqual([{ sessionId: 's1', message: 'hello' }])
+    expect(result).toEqual({ state: 'completed', replyText: 'reply to hello' })
     expect(stub.models).toEqual([{ sessionId: 's1', provider: 'deepseek', model: 'v4', reasoningEffort: 'high' }])
     expect(stub.cancelled).toEqual(['s1'])
+  })
+
+  it('resolves the session factory once, on creation only', async () => {
+    const stub = backendStub()
+    let calls = 0
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    host.registerAdapter(
+      { id: 'acp', apply: () => {} },
+      { sessionFactory: () => { calls += 1; return { preset: 'worker', cwd: '/tmp' } } },
+    )
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    await host.ensureSession({ protocol: 'acp', externalId: 'c2' })
+    expect(calls).toBe(2)
+    expect(stub.createOptions[0]).toEqual({ preset: 'worker', cwd: '/tmp' })
+    expect(stub.createOptions[1]).toEqual({ preset: 'worker', cwd: '/tmp' })
+  })
+
+  it('works without a session factory', async () => {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    host.registerAdapter({ id: 'acp', apply: () => {} })
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' })
+    expect(stub.created).toEqual(['s1'])
+    expect(stub.createOptions[0]).toBeUndefined()
   })
 
   it('rejects prompt and selectModel on unknown mappings, but cancel is a no-op', async () => {

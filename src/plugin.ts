@@ -14,7 +14,7 @@
 
 import { MappingStore, ProtocolHost } from './host.ts'
 import type { ProtocolHostOptions } from './host.ts'
-import type { ProtocolHostContract, SessionBackend } from './types.ts'
+import type { ProtocolHostContract, SessionBackend, TurnResult } from './types.ts'
 
 export type { ProtocolHostOptions }
 
@@ -64,8 +64,14 @@ class HarnessSessionBackend implements SessionBackend {
     await this.#sessions.close(sessionId)
   }
 
-  async prompt(sessionId: string, message: string): Promise<void> {
-    await this.#sessions.prompt?.(sessionId, message)
+  async prompt(sessionId: string, message: string): Promise<TurnResult> {
+    // Integration note: the real wiring (agent.send + whenIdle +
+    // deriveMessages) lands with the A2A/ACP adapter adoption; until then the
+    // structural surface has no turn result, so the placeholder reports a
+    // completed turn without text.
+    const outcome = await this.#sessions.prompt?.(sessionId, message)
+    if (outcome && typeof outcome === 'object' && 'state' in outcome) return outcome as TurnResult
+    return { state: 'completed' }
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -91,6 +97,7 @@ export function apply(ctx: HarnessContext, options: ProtocolHostPluginOptions): 
 
 export { MappingStore, ProtocolHost, UnknownSessionError } from './host.ts'
 export type {
+  AdapterRegistration,
   ExternalSessionKey,
   MappingRecord,
   ModelSelection,
@@ -98,4 +105,6 @@ export type {
   ProtocolHostContract,
   PromptRequest,
   SessionBackend,
+  SessionCreateOptions,
+  TurnResult,
 } from './types.ts'

@@ -16,13 +16,29 @@ export interface ExternalSessionKey {
   readonly externalId: string
 }
 
+/**
+ * Harness-specific payload used when the backend creates a fresh session
+ * (preset, cwd, title, model — the adapter decides; the Host never interprets
+ * it).
+ */
+export interface SessionCreateOptions {
+  readonly [key: string]: unknown
+}
+
+/** The terminal outcome of one turn, returned by `prompt`. */
+export interface TurnResult {
+  readonly state: string
+  readonly replyText?: string
+  readonly artifacts?: readonly unknown[]
+}
+
 /** The runtime operations the host drives on the harness session layer. */
 export interface SessionBackend {
-  createSession(): Promise<string>
+  createSession(options?: SessionCreateOptions): Promise<string>
   listSessions(): Promise<Array<{ sessionId: string; title?: string; updatedAt?: number }>>
   closeSession(sessionId: string): Promise<void>
-  /** Send one user prompt; the harness streams results through its own events. */
-  prompt(sessionId: string, message: string): Promise<void>
+  /** Send one user prompt and resolve when the turn reaches a terminal state. */
+  prompt(sessionId: string, message: string): Promise<TurnResult>
   cancel(sessionId: string): Promise<void>
   /** All three fields are required — omitting reasoningEffort silently falls back. */
   selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void>
@@ -38,6 +54,16 @@ export interface ModelSelection {
 /** A prompt issued from an external protocol. */
 export interface PromptRequest {
   readonly message: string
+}
+
+/** Per-adapter registration options. */
+export interface AdapterRegistration {
+  /**
+   * Produces the harness-specific creation payload for a brand-new session.
+   * Called at most once per creating `ensureSession`; adapters that need
+   * preset mounts, workspaces or titles supply this.
+   */
+  readonly sessionFactory?: () => SessionCreateOptions | Promise<SessionCreateOptions>
 }
 
 /** One durable mapping record. */
@@ -60,7 +86,7 @@ export interface ProtocolHostContract {
   /** Close the session and drop the mapping. Unknown keys are a no-op. */
   closeSession(key: ExternalSessionKey): Promise<void>
   /** Send a prompt through the mapped session. Unknown keys throw. */
-  prompt(key: ExternalSessionKey, request: PromptRequest): Promise<void>
+  prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult>
   /** Cancel the in-flight turn. Unknown keys are a no-op. */
   cancel(key: ExternalSessionKey): Promise<void>
   /** Select the model; all three fields are required. */
