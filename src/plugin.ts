@@ -28,9 +28,14 @@ import type { ProtocolHostContract, SessionBackend, SessionCreateOptions, TurnRe
 export type { ProtocolHostOptions }
 
 /** The slice of a harness session the backend reads. */
+/** Cordis plugin name; the returned host is exposed as this service. */
+export const name = 'protocolHost'
+
 export interface HarnessSessionLike {
   readonly id: string | number
   readonly seq: number
+  /** Derived message log; the reply derivation reads it after a turn settles. */
+  deriveMessages?(): Array<{ role: string; content: Array<{ type: string; text?: string }> }>
 }
 
 /** The minimum surface of a harness Agent the backend drives. */
@@ -86,9 +91,11 @@ export interface HarnessContext {
   }
   /** Optional services, resolved by name; every one degrades gracefully. */
   get?(name: string): unknown
+  /** Publish a service under a name (cordis ). */
+  provide?(name: string, value: unknown): void
 }
 
-export const inject = ['agents', 'sessions', 'remote', 'remote.session']
+export const inject = ['agents', 'sessions']
 
 /** Per-session live state owned by the backend. */
 interface LiveSession {
@@ -147,10 +154,9 @@ export class HarnessSessionBackend implements SessionBackend {
       // the empty global layer and has NO tools/prompt (verified failure mode).
       throw new Error(`protocol host: the agentPresets service is missing, preset ${presetName} cannot be mounted`)
     }
-    const preset = presets !== undefined ? await presets.resolve(presetName as string) : undefined
-    if (preset === undefined && presetName !== undefined) {
-      throw new Error(`protocol host: agent preset not found: ${presetName}`)
-    }
+    // resolve() validates existence up front; mount() takes the preset ID
+    // string (the registry re-resolves internally), never the resolved object.
+    if (presets !== undefined) await presets.resolve(presetName as string)
     const meta: { cwd: string; agentPreset?: string } = { cwd }
     if (presetName !== undefined) meta.agentPreset = presetName
 
@@ -159,7 +165,9 @@ export class HarnessSessionBackend implements SessionBackend {
       handle = await this.#ctx.agents.create({
         sessionId,
         meta,
-        ...(preset !== undefined ? { setup: (agentCtx: unknown) => presets!.mount(agentCtx, preset) } : {}),
+        // The harness treats a returned object as a setup commit ({commit()});
+        // mount()'s AgentPreset is not one — await and discard, return void.
+        ...(presets !== undefined ? { setup: async (agentCtx: unknown) => { await presets!.mount(agentCtx, presetName) } } : {}),
         ...(agentOptions !== undefined ? { agentOptions } : {}),
       })
     } catch (error: unknown) {
@@ -278,7 +286,16 @@ export class HarnessSessionBackend implements SessionBackend {
   }
 
   async selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void> {
-    await this.#ctx.remote.session(sessionId)?.selectModel?.(model)
+    // The remote surface is a client-plane service; a bare host process does
+    // not have one, so model selection degrades to an explicit failure rather
+    // than a silent no-op. Sessions created through the backend still carry a
+    // model: the creation payload maps onto the agent's agentOptions.
+    const remote = this.#ctx.get?.('remote') as HarnessContext['remote'] | undefined
+    const session = remote?.session(sessionId)
+    if (session?.selectModel === undefined) {
+      throw new Error('protocol host: model selection is unavailable in this composition (no remote surface)')
+    }
+    await session.selectModel(model)
   }
 
   // ---- event handlers: the turn machinery's input side ----
@@ -378,10 +395,31 @@ export class HarnessSessionBackend implements SessionBackend {
     if (persisted === undefined || header?.origin === 'subagent') {
       throw new Error(`protocol host: session is not resumable: ${sessionId}`)
     }
-    const handle = await this.#ctx.agents.resume({ resumeSessionId: sessionId })
+    // A resumed session must still carry a model: the harness does not inherit
+    // one from the default selection on resume, so consult agentDefaultModel
+    // when the caller supplied no agentOptions of its own.
+    const defaults = this.#defaultModel()
+    const handle = await this.#ctx.agents.resume({
+      resumeSessionId: sessionId,
+      ...(defaults !== undefined ? { agentOptions: defaults } : {}),
+    })
     const live: LiveSession = { handle, turn: undefined, endReason: undefined, reply: [], cancelled: false, busy: false }
     this.#live.set(sessionId, live)
     return live
+  }
+
+  /** The composition's default model selection, as agentOptions for resume. */
+  #defaultModel(): { provider: string; model: string; reasoningEffort?: string } | undefined {
+    const svc = this.#ctx.get?.('agentDefaultModel') as {
+      currentSelection?: () => { provider?: string; model?: string; reasoningEffort?: string } | undefined
+    } | undefined
+    const selection = typeof svc?.currentSelection === 'function' ? svc.currentSelection() : undefined
+    if (selection?.provider === undefined || selection.model === undefined) return undefined
+    return {
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort !== undefined ? { reasoningEffort: selection.reasoningEffort } : {}),
+    }
   }
 
   #presets(): { resolve(name: string): Promise<unknown>; mount(agentCtx: unknown, preset: unknown): Promise<void> } | undefined {
@@ -432,7 +470,22 @@ function isAgentOptions(value: unknown): value is { provider?: string; model?: s
 
 function replyText(live: LiveSession): string | undefined {
   const text = live.reply.join('').trim()
-  return text.length > 0 ? text : undefined
+  if (text.length > 0) return text
+  // Fall back to the session's derived message log — the derivation the A2A
+  // reference implementation used; the event stream is not guaranteed to have
+  // delivered every assistant block to this backend's listener.
+  const history = live.handle.agent.session.deriveMessages?.() ?? []
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i]
+    if (message === undefined || message.role !== 'assistant') continue
+    const part = (message.content ?? [])
+      .map((block) => (block.type === 'text' && typeof block.text === 'string' ? block.text : ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim()
+    if (part.length > 0) return part
+  }
+  return undefined
 }
 
 export interface ProtocolHostPluginOptions extends Omit<ProtocolHostOptions, 'backend'> {}
@@ -444,7 +497,11 @@ export interface ProtocolHostPluginOptions extends Omit<ProtocolHostOptions, 'ba
 export function apply(ctx: HarnessContext, options: ProtocolHostPluginOptions): ProtocolHostContract {
   const backend: SessionBackend = new HarnessSessionBackend(ctx)
   const store = MappingStore.loadSync({ file: options.file })
-  return new ProtocolHost(backend, store)
+  const host = new ProtocolHost(backend, store)
+  // Publish under the contracted service name; adapters resolve
+  //  from the composition, exactly like any harness service.
+  ctx.provide?.('protocolHost', host)
+  return host
 }
 
 export { MappingStore, ProtocolHost, UnknownSessionError } from './host.ts'
