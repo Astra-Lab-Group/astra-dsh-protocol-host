@@ -113,6 +113,41 @@ describe('ProtocolHost', () => {
     expect(stub.createOptions[1]).toEqual({ preset: 'worker', cwd: '/tmp' })
   })
 
+  it('forwards the first prompt to the session factory, and only on creation', async () => {
+    const stub = backendStub()
+    const seen: Array<string | undefined> = []
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    host.registerAdapter(
+      { id: 'a2a', apply: () => {} },
+      { sessionFactory: prompt => { seen.push(prompt); return { title: `A2A: ${prompt ?? ''}` } } },
+    )
+    await host.ensureSession({ protocol: 'a2a', externalId: 'c1' }, 'deploy the router')
+    await host.ensureSession({ protocol: 'a2a', externalId: 'c1' }, 'a second message')
+    expect(seen).toEqual(['deploy the router'])
+    expect(stub.createOptions[0]).toEqual({ title: 'A2A: deploy the router' })
+  })
+
+  it('lets a per-call payload override the registered factory for that creation only', async () => {
+    const stub = backendStub()
+    let calls = 0
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    host.registerAdapter(
+      { id: 'acp', apply: () => {} },
+      { sessionFactory: () => { calls += 1; return { cwd: '/registered' } } },
+    )
+    // ACP's session/new carries a cwd the adapter could not know at registration.
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' }, undefined, { cwd: '/from-the-wire' })
+    expect(calls).toBe(0)
+    expect(stub.createOptions[0]).toEqual({ cwd: '/from-the-wire' })
+    // Without an override the next creation falls back to the factory.
+    await host.ensureSession({ protocol: 'acp', externalId: 'c2' })
+    expect(calls).toBe(1)
+    expect(stub.createOptions[1]).toEqual({ cwd: '/registered' })
+    // The override describes creation only: an existing mapping wins.
+    await host.ensureSession({ protocol: 'acp', externalId: 'c1' }, undefined, { cwd: '/ignored' })
+    expect(stub.created).toEqual(['s1', 's2'])
+  })
+
   it('deleteSession removes persistence artifacts and the mapping, idempotent', async () => {
     const stub = backendStub()
     const file = storeFile()

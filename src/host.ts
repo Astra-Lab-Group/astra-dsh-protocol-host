@@ -35,7 +35,10 @@ export class ProtocolHost implements ProtocolHostContract {
   readonly #backend: SessionBackend
   readonly #store: MappingStore
   readonly #adapters = new Map<string, ProtocolAdapter>()
-  readonly #factories = new Map<string, () => SessionCreateOptions | Promise<SessionCreateOptions>>()
+  readonly #factories = new Map<
+    string,
+    (firstPrompt?: string) => SessionCreateOptions | Promise<SessionCreateOptions>
+  >()
 
   constructor(backend: SessionBackend, store: MappingStore) {
     this.#backend = backend
@@ -61,12 +64,18 @@ export class ProtocolHost implements ProtocolHostContract {
     adapter.apply(this)
   }
 
-  async ensureSession(key: ExternalSessionKey): Promise<string> {
+  async ensureSession(
+    key: ExternalSessionKey,
+    firstPrompt?: string,
+    createOptionsOverride?: SessionCreateOptions,
+  ): Promise<string> {
     assertKey(key)
     const existing = this.#store.get(key.protocol, key.externalId)
     if (existing !== undefined) return existing.sessionId
-    const factory = this.#factories.get(key.protocol)
-    const createOptions = factory ? await factory() : undefined
+    // An explicit per-call payload wins: it comes from the wire request, and
+    // the factory only knows what the adapter configured at registration.
+    const factory = createOptionsOverride === undefined ? this.#factories.get(key.protocol) : undefined
+    const createOptions = createOptionsOverride ?? (factory ? await factory(firstPrompt) : undefined)
     const sessionId = await this.#backend.createSession(createOptions)
     const now = new Date().toISOString()
     const record: MappingRecord = {

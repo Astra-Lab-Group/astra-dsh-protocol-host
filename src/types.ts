@@ -63,9 +63,11 @@ export interface AdapterRegistration {
   /**
    * Produces the harness-specific creation payload for a brand-new session.
    * Called at most once per creating `ensureSession`; adapters that need
-   * preset mounts, workspaces or titles supply this.
+   * preset mounts, workspaces or titles supply this. The first prompt is
+   * forwarded because a payload may depend on it (a session title summarised
+   * from the opening message is the common case).
    */
-  readonly sessionFactory?: () => SessionCreateOptions | Promise<SessionCreateOptions>
+  readonly sessionFactory?: (firstPrompt?: string) => SessionCreateOptions | Promise<SessionCreateOptions>
 }
 
 /** One durable mapping record. */
@@ -81,8 +83,21 @@ export interface MappingRecord {
 
 /** What an adapter sees. Adapters never touch the session layer directly. */
 export interface ProtocolHostContract {
-  /** Return the mapped session id, creating and recording one when absent. */
-  ensureSession(key: ExternalSessionKey): Promise<string>
+  /**
+   * Return the mapped session id, creating and recording one when absent.
+   *
+   * `firstPrompt` reaches the adapter's session factory so a creation payload
+   * can depend on the opening message. `createOptions` overrides the factory
+   * for this one creation: a wire protocol may carry per-session payload it
+   * cannot know at registration time (ACP's `session/new` carries a `cwd`).
+   * Both are ignored when a mapping already exists — they describe creation
+   * only, never a resume.
+   */
+  ensureSession(
+    key: ExternalSessionKey,
+    firstPrompt?: string,
+    createOptions?: SessionCreateOptions,
+  ): Promise<string>
   /** List sessions; `all` opts into other protocols' sessions for aggregation UIs. */
   listSessions(options: { protocol: string; all?: boolean }): Promise<Array<MappingRecord & { title?: string; updatedAt?: number }>>
   /** Close the session and drop the mapping. Unknown keys are a no-op. */
