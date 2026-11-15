@@ -245,6 +245,21 @@ describe('HarnessSessionBackend', () => {
     await expect(pending).resolves.toMatchObject({ state })
   })
 
+  it('carries the failure detail on a failed turn', async () => {
+    const harness = createHarness()
+    const backend = new HarnessSessionBackend(harness.ctx)
+    const sessionId = await backend.createSession({ sessionId: 's1', cwd: '/tmp' } as SessionCreateOptions)
+    const agent = harness.agents.get('s1')!
+
+    const pending = backend.prompt(sessionId, 'go')
+    await tick()
+    harness.emit('agent/inbox/claimed', { agent, message: { id: 'm1' }, turn: 1 })
+    harness.emit('session/event', { id: sessionId, seq: 0 }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error: { message: 'boom' } } } })
+    agent.endTurn()
+
+    await expect(pending).resolves.toEqual({ state: 'failed', errorMessage: 'boom' })
+  })
+
   it('reports cancelled when the turn is cancelled, whatever the reason says', async () => {
     const harness = createHarness()
     const backend = new HarnessSessionBackend(harness.ctx)

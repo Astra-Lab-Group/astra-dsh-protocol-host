@@ -29,6 +29,8 @@ export interface SessionCreateOptions {
 export interface TurnResult {
   readonly state: string
   readonly replyText?: string
+  /** Human-readable failure detail, present when the state is failed. */
+  readonly errorMessage?: string
   readonly artifacts?: readonly unknown[]
 }
 

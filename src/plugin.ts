@@ -217,7 +217,14 @@ export class HarnessSessionBackend implements SessionBackend {
       // Read through a local: the event handlers mutate `live` across awaits.
       const endReason = live.endReason as { kind: string } | undefined
       const kind = endReason?.kind
-      if (kind === 'error') return { state: 'failed', ...(replyText(live) !== undefined ? { replyText: replyText(live) } : {}) }
+      if (kind === 'error') {
+        const failure = endReason as { kind: string; message?: string }
+        return {
+          state: 'failed',
+          ...(failure.message !== undefined ? { errorMessage: failure.message } : {}),
+          ...(replyText(live) !== undefined ? { replyText: replyText(live) } : {}),
+        }
+      }
       const text = replyText(live)
       return {
         state: kind === 'max-tokens' ? 'max_tokens' : kind === 'aborted' ? 'cancelled' : 'completed',
