@@ -20,7 +20,7 @@ jobs:
           git log --oneline -1
       - name: Start the Guix daemon
         run: |
-          SUBS="https://mirrors.sjtug.sjtu.edu.cn/guix https://mirror.sjtu.edu.cn/guix/ https://substitutes.nonguix.org https://hydra-guix-129.guix.gnu.org https://bordeaux.guix.gnu.org https://ci.guix.gnu.org https://mirrors.sjtug.sjtu.edu.cn/guix-bordeaux"
+          SUBS="${SUBSTITUTE_URLS:-https://mirrors.sjtug.sjtu.edu.cn/guix https://ci.guix.gnu.org https://bordeaux.guix.gnu.org}"
           /run/current-system/profile/bin/guix-daemon --build-users-group=guixbuild --substitute-urls="$SUBS" >/tmp/guix-daemon.log 2>&1 < /dev/null &
           i=0
           while [ $i -lt 30 ]; do
