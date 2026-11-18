@@ -2,7 +2,7 @@
   "name": "astra-dsh-protocol-host",
   "version": "0.2.0",
   "description": "Astra Harness Protocol Host: one durable session mapping and control plane behind thin protocol adapters (ACP, A2A/ANP).",
-  "license": "AGPL-3.0-only",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "main": "lib/index.js",
   "files": [
