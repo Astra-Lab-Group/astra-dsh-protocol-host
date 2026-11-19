@@ -13,6 +13,7 @@ function backendStub() {
   const closed: string[] = []
   const cancelled: string[] = []
   const deleted: string[] = []
+  const rewinds: Array<{ sessionId: string; fromSeq: number }> = []
   let next = 0
   const backend: SessionBackend = {
     createSession: async options => {
@@ -29,9 +30,13 @@ function backendStub() {
     },
     cancel: async sessionId => void cancelled.push(sessionId),
     delete: async sessionId => void deleted.push(sessionId),
+    rewind: async (sessionId: string, fromSeq: number) => {
+      rewinds.push({ sessionId, fromSeq })
+      return `rewound-${sessionId}`
+    },
     selectModel: async (sessionId, model) => void models.push({ sessionId, ...model }),
   }
-  return { backend, created, createOptions, prompts, models, closed, cancelled, deleted }
+  return { backend, created, createOptions, prompts, models, closed, cancelled, deleted, rewinds }
 }
 
 let dir: string
@@ -256,5 +261,41 @@ describe('ProtocolHost', () => {
     const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
     await expect(host.ensureSession({ protocol: '', externalId: 'x' })).rejects.toThrow('protocol is required')
     await expect(host.ensureSession({ protocol: 'acp', externalId: '' })).rejects.toThrow('externalId is required')
+  })
+})
+
+describe('rewind', () => {
+  async function hostWithStub() {
+    const stub = backendStub()
+    const host = new ProtocolHost(stub.backend, await MappingStore.load({ file: storeFile() }))
+    return { host, stub }
+  }
+
+  it('rewinds the mapped session and remaps the key to the branch', async () => {
+    const { host, stub } = await hostWithStub()
+    const key = { protocol: 'acp', externalId: 'conversation-1' }
+    const before = await host.ensureSession(key, 'hello')
+
+    const result = await host.rewind(key, 3)
+
+    expect(result.previousSessionId).toBe(before)
+    expect(result.sessionId).toBe(`rewound-${before}`)
+    expect(stub.rewinds).toEqual([{ sessionId: before, fromSeq: 3 }])
+
+    const listed = await host.listSessions({ protocol: 'acp' })
+    expect(listed.map(record => record.sessionId)).toEqual([result.sessionId])
+  })
+
+  it('rejects an unmapped key', async () => {
+    const { host } = await hostWithStub()
+    await expect(host.rewind({ protocol: 'acp', externalId: 'missing' }, 0)).rejects.toThrow()
+  })
+
+  it('rejects a non-integer or negative sequence', async () => {
+    const { host } = await hostWithStub()
+    const key = { protocol: 'acp', externalId: 'conversation-2' }
+    await host.ensureSession(key, 'hello')
+    await expect(host.rewind(key, -1)).rejects.toThrow(/non-negative integer/)
+    await expect(host.rewind(key, 1.5)).rejects.toThrow(/non-negative integer/)
   })
 })

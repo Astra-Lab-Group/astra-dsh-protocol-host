@@ -44,6 +44,8 @@ export interface SessionBackend {
   cancel(sessionId: string): Promise<void>
   /** Remove one stored session's persistence artifacts. Idempotent on unknown ids. */
   delete(sessionId: string): Promise<void>
+  /** Rewind one session to an inclusive event seq; returns the NEW session id. */
+  rewind(sessionId: string, fromSeq: number): Promise<string>
   /** All three fields are required — omitting reasoningEffort silently falls back. */
   selectModel(sessionId: string, model: { provider: string; model: string; reasoningEffort: string }): Promise<void>
 }
@@ -109,6 +111,13 @@ export interface ProtocolHostContract {
    * keys are a no-op. The sweeper and plugin storage retention build on this.
    */
   deleteSession(key: ExternalSessionKey): Promise<void>
+
+  /**
+   * Rewind the session behind `key` to an inclusive event seq and remap the key to
+   * the resulting session, so the next prompt continues on the rewound branch. The
+   * source session is left untouched. Returns the new and the replaced session ids.
+   */
+  rewind(key: ExternalSessionKey, fromSeq: number): Promise<{ sessionId: string; previousSessionId: string }>
   /** Send a prompt through the mapped session. Unknown keys throw. */
   prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult>
   /** Cancel the in-flight turn. Unknown keys are a no-op. */

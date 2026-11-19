@@ -84,6 +84,8 @@ export interface HarnessContext {
   readonly sessions: {
     /** Durability flush; a never-flushed session has no header and is unlistable. */
     flush(session: HarnessSessionLike): Promise<unknown>
+    /** Rewind to an inclusive event seq; present only when the fork is installed. */
+    rewind?(sessionId: string, fromSeq: number): string
     sessions?: { getSnapshot?(): Array<Record<string, unknown>> }
   }
   readonly remote: {
@@ -274,6 +276,14 @@ export class HarnessSessionBackend implements SessionBackend {
       throw new Error(`protocol host: the runtime persistence surface has no delete (session ${sessionId})`)
     }
     await persistence.delete(sessionId)
+  }
+
+  async rewind(sessionId: string, fromSeq: number): Promise<string> {
+    const sessions = this.#ctx.sessions as { rewind?(id: string, seq: number): string }
+    if (typeof sessions.rewind !== 'function') {
+      throw new Error('protocol host: the runtime session service has no rewind operation')
+    }
+    return sessions.rewind(sessionId, fromSeq)
   }
 
   async listSessions(): Promise<Array<{ sessionId: string; title?: string; updatedAt?: number }>> {

@@ -20,6 +20,7 @@
 | `closeSession(key)` | 关闭会话并删除映射 | no-op |
 | `deleteSession(key)` | 删除会话的持久化产物并删除映射 | no-op |
 | `selectModel(key, model)` | 选择模型；`provider`、`model`、`reasoningEffort` 三者必填 | **抛出** |
+| `rewind(key, fromSeq)` | 把已映射会话回卷到包含式事件序号，并把 key 重新映射到产生的分支 | 未知 key 或非法序号时**抛出** |
 
 `firstPrompt` 与 `createOptions` 只描述创建；映射已存在时二者被忽略——它们从不表示
 恢复。`deleteSession` 是 session sweeper 与插件存储保留策略的基座。

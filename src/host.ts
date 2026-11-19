@@ -124,6 +124,18 @@ export class ProtocolHost implements ProtocolHostContract {
     await this.#store.delete(key.protocol, key.externalId)
   }
 
+  async rewind(key: ExternalSessionKey, fromSeq: number): Promise<{ sessionId: string; previousSessionId: string }> {
+    assertKey(key)
+    if (!Number.isInteger(fromSeq) || fromSeq < 0) {
+      throw new Error('protocol host: rewind needs a non-negative integer seq')
+    }
+    const record = this.#requireRecord(key)
+    const previousSessionId = record.sessionId
+    const sessionId = await this.#backend.rewind(previousSessionId, fromSeq)
+    await this.#store.put({ ...record, sessionId, lastActiveAt: new Date().toISOString() })
+    return { sessionId, previousSessionId }
+  }
+
   async prompt(key: ExternalSessionKey, request: PromptRequest): Promise<TurnResult> {
     assertKey(key)
     if (typeof request.message !== 'string' || request.message.length === 0) {

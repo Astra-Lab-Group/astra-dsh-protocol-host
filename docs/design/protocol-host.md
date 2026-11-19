@@ -23,6 +23,7 @@ harness session an external chat means.
 | `closeSession(key)` | closes the session and drops the mapping | no-op |
 | `deleteSession(key)` | removes the session's persistence artifacts and drops the mapping | no-op |
 | `selectModel(key, model)` | selects the model; `provider`, `model`, `reasoningEffort` all required | **throws** |
+| `rewind(key, fromSeq)` | rewinds the mapped session to an inclusive event seq and remaps the key to the resulting branch | **throws** on an unknown key or an invalid seq |
 
 `firstPrompt` and `createOptions` describe creation only; both are ignored when
 a mapping already exists — they are never a resume. `deleteSession` is what the
