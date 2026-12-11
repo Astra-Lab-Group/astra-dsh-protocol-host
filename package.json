@@ -1,7 +1,7 @@
 {
   "name": "@astra-lab-group/astra-dsh-protocol-host",
   "description": "Protocol Host: one seam for every protocol adapter in the harness",
-  "version": "0.0.0-stage",
+  "version": "0.1.0-alpha.1",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
