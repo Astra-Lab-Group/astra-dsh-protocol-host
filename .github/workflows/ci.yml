@@ -1,0 +1,64 @@
+name: CI
+
+# Every tool comes from `.guix/manifest.scm`, reached through
+# `scripts/ci/intoolchain.sh`. Nothing is installed by an action: an action that
+# installs a package manager resolves whatever the registry serves that day, so a
+# gate can run against a version nobody chose.
+#
+# The script prepends the system profile to PATH itself. `$GITHUB_PATH` is written
+# for the following step, but in a container job the entrypoint's PATH wins and the
+# addition is lost: measured, `which guix` reported not found while
+# /run/current-system/profile/bin/guix ran correctly when called by path.
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ vars.EXECUTOR_IMAGE }}
+      options: --privileged
+      env:
+        # Guile takes a port's encoding from the locale name; without a UTF-8 name
+        # it decodes source as ASCII. LC_ALL is set too because it outranks LANG,
+        # and the image may carry one of its own.
+        LANG: C.UTF-8
+        LC_ALL: C.UTF-8
+        SSL_CERT_FILE: /run/current-system/profile/etc/ssl/certs/ca-certificates.crt
+        SSL_CERT_DIR: /run/current-system/profile/etc/ssl/certs
+        CURL_CA_BUNDLE: /run/current-system/profile/etc/ssl/certs/ca-certificates.crt
+        GIT_SSL_CAINFO: /run/current-system/profile/etc/ssl/certs/ca-certificates.crt
+        GIT_CONFIG_COUNT: "1"
+        GIT_CONFIG_KEY_0: safe.directory
+        GIT_CONFIG_VALUE_0: "*"
+    steps:
+      - uses: actions/checkout@v4
+
+
+      - name: Install
+        run: sh scripts/ci/intoolchain.sh pnpm install --frozen-lockfile
+
+      - name: Build
+        run: sh scripts/ci/intoolchain.sh pnpm run build
+
+      - name: Typecheck
+        run: sh scripts/ci/intoolchain.sh pnpm run typecheck
+
+      - name: Test
+        run: sh scripts/ci/intoolchain.sh pnpm test
+
+  # A job of its own: a document failure and a program failure are different
+  # facts, and one job reporting both hides which one happened.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: README language pair
+        run: python3 scripts/check-pairing.py

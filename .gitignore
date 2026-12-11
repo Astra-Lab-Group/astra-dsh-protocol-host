@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+lib/
+*.tsbuildinfo
+
+# Editor and OS state
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Local environment and agent notes — never published
+.env
+.env.*
+AGENTS.local.md
+.guix/channel/

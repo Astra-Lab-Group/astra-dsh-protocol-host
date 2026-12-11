@@ -1,0 +1,16 @@
+# pnpm's dependency-build policy.
+#
+# pnpm refuses to run a dependency's install script unless it is approved by
+# name. An install that silently executes whatever a transitive package ships is
+# the supply-chain hazard this boundary exists for, and since pnpm 11 an
+# unapproved script fails the install rather than warning about it.
+#
+# The setting is a map, not a list: `true` permits the script, `false` records
+# that the package is deliberately denied. `onlyBuiltDependencies` is the older
+# spelling and pnpm 11 no longer reads it, nor the `pnpm` field in package.json.
+#
+# esbuild is permitted because its postinstall fetches the platform binary that
+# vitest runs on. Nothing else in this tree needs a build script, so nothing
+# else is listed - the allowlist stays as small as the tree allows.
+allowBuilds:
+  esbuild: true
