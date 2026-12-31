@@ -20,7 +20,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import { MappingStore, ProtocolHost } from './host.ts'
 import type { ProtocolHostOptions } from './host.ts'
 import type { ProtocolHostContract, SessionBackend, SessionCreateOptions, TurnResult } from './types.ts'
@@ -510,15 +511,34 @@ function replyText(live: LiveSession): string | undefined {
   return undefined
 }
 
-export interface ProtocolHostPluginOptions extends Omit<ProtocolHostOptions, 'backend'> {}
+export interface ProtocolHostPluginOptions extends Omit<ProtocolHostOptions, 'backend' | 'file'> {
+  /**
+   * Absolute path of the durable mapping file. Defaults to
+   * `$DSH_HOME/protocol-host/mappings.json` (`~/.dsh` when `DSH_HOME` is unset)
+   * so a bundle can mount the row with no configuration and still keep its
+   * mapping in the harness home rather than the working directory.
+   */
+  readonly file?: string
+}
+
+/** The harness home, following the same rule as `@deepseek-ai/dsh-home-paths`. */
+function dshHome(): string {
+  const configured = process.env.DSH_HOME
+  if (configured !== undefined && configured !== '') return configured
+  return join(homedir(), '.dsh')
+}
 
 /**
  * Plugin body. Returns the mounted host; adapters call `host.registerAdapter`.
  * The mapping file must live in plugin-owned persistent storage.
  */
-export function apply(ctx: HarnessContext, options: ProtocolHostPluginOptions): ProtocolHostContract {
+export function apply(
+  ctx: HarnessContext,
+  options: ProtocolHostPluginOptions = {},
+): ProtocolHostContract {
   const backend: SessionBackend = new HarnessSessionBackend(ctx)
-  const store = MappingStore.loadSync({ file: options.file })
+  const file = options.file ?? join(dshHome(), 'protocol-host', 'mappings.json')
+  const store = MappingStore.loadSync({ file })
   const host = new ProtocolHost(backend, store)
   // Publish under the contracted service name; adapters resolve
   //  from the composition, exactly like any harness service.
